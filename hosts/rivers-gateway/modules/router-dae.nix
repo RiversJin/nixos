@@ -13,7 +13,9 @@ in
 {
   services.dae = {
     enable = true;
-    package = unstable.dae;
+    package = unstable.dae.overrideAttrs (old: {
+      patches = (old.patches or [ ]) ++ [ ../patches/dae-idle-direct-tcp.patch ];
+    });
     configFile = "${publicationRoot}/config.dae";
     assetsPath = dynamicAssets;
 
