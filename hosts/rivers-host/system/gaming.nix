@@ -52,14 +52,23 @@ let
     }
   );
 
-  lutrisUnwrapped = lutrisPkgs.lutris-unwrapped.overrideAttrs (old: {
-    postPatch = (old.postPatch or "") + ''
-      # Fix Gdk.Cursor.new_from_name returning NULL on Wayland
-      substituteInPlace lutris/gui/widgets/sidebar.py \
-        --replace-fail 'window.set_cursor(Gdk.Cursor.new_from_name(widget.get_display(), "pointer"))' \
-        'cursor = Gdk.Cursor.new_from_name(widget.get_display(), "pointer"); window.set_cursor(cursor) if cursor else None'
-    '';
-  });
+  # Backport the nixpkgs 0.5.23 recipe until the host pin catches up.
+  lutrisUnwrapped =
+    if lutrisPkgs.lutris-unwrapped.version == "0.5.22" then
+      lutrisPkgs.lutris-unwrapped.overridePythonAttrs (old: {
+        version = "0.5.23";
+        src = lutrisPkgs.fetchFromGitHub {
+          owner = "lutris";
+          repo = "lutris";
+          tag = "v0.5.23";
+          hash = "sha256-3kR7I9vG7bWbuqn5luomn3f6nuJIc+9z90NLXRFolRY=";
+        };
+        # The GNOME desktop fix is upstream and Battle.net now has its own decoder.
+        patches = [ ];
+        dependencies = builtins.filter (dep: dep != lutrisPkgs.python3Packages.protobuf) old.dependencies;
+      })
+    else
+      lutrisPkgs.lutris-unwrapped;
 in
 {
   nixpkgs.overlays = [
