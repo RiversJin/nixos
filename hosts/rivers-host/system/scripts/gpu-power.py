@@ -1,6 +1,8 @@
 """Temporary DPM selection for the host's two RX 7900 XTX cards."""
 
 import argparse
+from contextlib import ExitStack
+import errno
 import fcntl
 import os
 from pathlib import Path
@@ -35,12 +37,12 @@ def read_state(device):
     active = re.search(r"^\s*(\d+)\s+(\w+)\s*\*\s*:", table, re.M)
     if not active:
         raise RuntimeError(f"Cannot parse active profile: {device.name}")
-    compute = re.search(r"^\s*(\d+)\s+COMPUTE\s*\*?\s*:", table, re.M)
+    profiles = re.findall(r"^\s*(\d+)\s+(\w+)\s*\*?\s*:", table, re.M)
     return {
         "dpm": (device / "power_dpm_force_performance_level").read_text().strip(),
         "profile": active[2],
         "profile_index": active[1],
-        "compute_index": compute[1] if compute else None,
+        "indices": {name: index for index, name in profiles},
     }
 
 
@@ -48,43 +50,62 @@ def write_dpm(device, mode):
     (device / "power_dpm_force_performance_level").write_text(mode)
 
 
-def restore(device, state):
+def select_profile(device, index, dpm):
+    # SMU13 needs AUTO to clear HIGH's previous soft clock limits.
     write_dpm(device, "auto")
     write_dpm(device, "manual")
-    (device / "pp_power_profile_mode").write_text(state["profile_index"])
-    write_dpm(device, state["dpm"])
+    (device / "pp_power_profile_mode").write_text(index)
+    if dpm != "manual":
+        write_dpm(device, dpm)
 
 
-def run(mode):
-    devices = discover()
+def report_status(devices):
+    failed = False
+    for uid, device in devices.items():
+        runtime = device / "power/runtime_status"
+        try:
+            status = runtime.read_text().strip()
+            if status == "active":
+                try:
+                    state = read_state(device)
+                    status = f"DPM={state['dpm']}  profile={state['profile']}"
+                except OSError as exc:
+                    # The card can autosuspend between these reads.
+                    if exc.errno != errno.EBUSY:
+                        raise
+                    status = runtime.read_text().strip()
+                    if status == "active":
+                        raise
+            print(f"{device.name} [{uid}]  {status}")
+        except (OSError, RuntimeError) as exc:
+            print(f"{device.name} [{uid}]  {exc}", file=sys.stderr)
+            failed = True
+    return int(failed)
+
+
+def switch(devices, mode):
     before = {uid: read_state(devices[uid]) for uid in IDENTITIES}
-    if mode == "compute" and any(s["compute_index"] is None for s in before.values()):
-        raise RuntimeError("COMPUTE profile must be available on both GPUs")
+    profile = {"compute": "COMPUTE", "auto": "BOOTUP_DEFAULT"}.get(mode)
+    dpm = "manual" if mode == "compute" else mode
+    if profile and any(profile not in s["indices"] for s in before.values()):
+        raise RuntimeError(f"{profile} profile must be available on both GPUs")
     touched = []
     try:
-        if mode != "status":
-            for uid in IDENTITIES:
-                device = devices[uid]
-                touched.append(uid)
-                if mode == "compute":
-                    # SMU13 needs AUTO to clear HIGH's previous soft clock limits.
-                    write_dpm(device, "auto")
-                    write_dpm(device, "manual")
-                    (device / "pp_power_profile_mode").write_text(before[uid]["compute_index"])
-                else:
-                    write_dpm(device, mode)
+        for uid in IDENTITIES:
+            device = devices[uid]
+            touched.append(uid)
+            if profile:
+                select_profile(device, before[uid]["indices"][profile], dpm)
+            else:
+                write_dpm(device, mode)
         after = {uid: read_state(devices[uid]) for uid in IDENTITIES}
         for uid, state in after.items():
-            if mode == "compute":
-                valid = state["dpm"] == "manual" and state["profile"] == "COMPUTE"
-            else:
-                valid = mode == "status" or state["dpm"] == mode
-            if not valid:
-                raise RuntimeError(f"Mode readback failed: {uid}")
+            if state["dpm"] != dpm or (profile and state["profile"] != profile):
+                raise RuntimeError(f"Mode readback failed: {uid} {state['dpm']} {state['profile']}")
     except BaseException:
         for uid in reversed(touched):
             try:
-                restore(devices[uid], before[uid])
+                select_profile(devices[uid], before[uid]["profile_index"], before[uid]["dpm"])
             except Exception as exc:
                 print(f"Rollback failed for {uid}: {exc}", file=sys.stderr)
         raise
@@ -97,18 +118,23 @@ def main():
     parser.add_argument("mode", choices=("status", "high", "compute", "auto", "profile_standard"))
     args = parser.parse_args()
     if args.mode == "status":
-        run(args.mode)
-    else:
-        if os.geteuid() != 0:
-            parser.error("Use gpu-power to switch modes with the scoped sudo rule")
-        # Serialize invocations; /run is root-owned and users cannot replace this file.
-        with open("/run/gpu-power.lock", "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            run(args.mode)
+        return report_status(discover())
+    if os.geteuid() != 0:
+        parser.error("Use gpu-power to switch modes with the scoped sudo rule")
+    # Restore runtime PM only after both readbacks (or a rollback) have finished.
+    with open("/run/gpu-power.lock", "a") as lock, ExitStack() as cleanup:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        devices = discover()
+        for device in devices.values():
+            control = device / "power/control"
+            if control.read_text().strip() == "auto":
+                cleanup.callback(control.write_text, "auto")
+                control.write_text("on")
+        switch(devices, args.mode)
 
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (OSError, RuntimeError) as exc:
         sys.exit(f"gpu-power: {exc}")
