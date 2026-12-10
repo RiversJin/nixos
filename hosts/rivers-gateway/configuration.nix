@@ -290,6 +290,13 @@ in
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
   boot.kernel.sysctl."kernel.panic" = 30;
+  boot.kernelPatches = [
+    {
+      # Upstream 7b32bee7db82. Drop malformed GSO packets during segmentation.
+      name = "skb-segment-bad-frag-list";
+      patch = ./patches/skb-segment-bad-frag-list.patch;
+    }
+  ];
   hardware.enableAllFirmware = true;
 
   networking.hostName = "rivers-gateway"; # Define your hostname.
