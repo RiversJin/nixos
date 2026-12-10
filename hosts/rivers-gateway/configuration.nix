@@ -289,6 +289,7 @@ in
   # Bootloader.
   boot.loader.systemd-boot.enable = true;
   boot.loader.efi.canTouchEfiVariables = true;
+  boot.kernel.sysctl."kernel.panic" = 30;
   hardware.enableAllFirmware = true;
 
   networking.hostName = "rivers-gateway"; # Define your hostname.
