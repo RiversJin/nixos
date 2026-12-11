@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ config, pkgs, ... }:
 
 {
   # DeepCool ASSASSIN-IV-VC-VISION display: temporarily unused.
@@ -7,6 +7,15 @@
   #   unitConfig.StartLimitIntervalSec = 0;
   #   serviceConfig.RestartSec = "5s";
   # };
+
+  boot.extraModulePackages = [
+    (config.boot.kernelPackages.callPackage ../../../packages/hid-mchose-x9 { })
+  ];
+  boot.kernelModules = [ "hid_mchose_x9" ];
+
+  services.udev.extraRules = ''
+    SUBSYSTEM=="sound", KERNEL=="card[0-9]*", ATTRS{idVendor}=="3837", ATTRS{idProduct}=="6045", ENV{SOUND_FORM_FACTOR}="headset"
+  '';
 
   services.udev.packages = [
     (pkgs.writeTextFile {
