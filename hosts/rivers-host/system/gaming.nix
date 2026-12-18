@@ -43,6 +43,12 @@ let
       '';
     });
 
+  lutrisUmu = pkgs.writeScriptBin "umu-run" (
+    builtins.replaceStrings [ "@aria2c@" ] [ "${pkgs.aria2}/bin/aria2c" ] (
+      builtins.readFile ./lutris-umu.py
+    )
+  );
+
   lutrisPkgs = pkgs.extend (
     _final: prev: {
       openldap = prev.openldap.overrideAttrs (_old: {
@@ -85,7 +91,11 @@ in
         lutrisPkgs.buildFHSEnv (
           args
           // {
-            profile = (args.profile or "") + displayGpuProfile;
+            profile = (args.profile or "") + displayGpuProfile + ''
+              if [ -x "''${XDG_DATA_HOME:-$HOME/.local/share}/lutris/runtime/umu/umu-run" ]; then
+                export PATH="${lutrisUmu}/bin:$PATH"
+              fi
+            '';
           }
         );
       lutris-unwrapped = lutrisUnwrapped;
