@@ -16,10 +16,6 @@ let
   '';
 in
 {
-  systemd.tmpfiles.rules = [
-    "d ${root} 0750 rivers users -"
-  ];
-
   systemd.services.webdav = {
     description = "WebDAV share for ${root}";
     after = [
@@ -28,12 +24,20 @@ in
     ];
     wants = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
+    bindsTo = [ "mnt-hdd0.mount" ];
+    unitConfig = {
+      RequiresMountsFor = [ "/mnt/hdd0" ];
+      ConditionPathIsMountPoint = "/mnt/hdd0";
+    };
 
     serviceConfig = {
       Type = "simple";
       User = "rivers";
       Group = "users";
-      ExecStartPre = "${pkgs.coreutils}/bin/test -r ${htpasswdFile}";
+      ExecStartPre = [
+        "${pkgs.coreutils}/bin/test -r ${htpasswdFile}"
+        "${pkgs.coreutils}/bin/install -d -m 0750 ${root}"
+      ];
       ExecStart = webdavStart;
       Restart = "on-failure";
       RestartSec = "5s";

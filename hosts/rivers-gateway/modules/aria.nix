@@ -1,4 +1,4 @@
-{ config, pkgs, ... }:
+{ config, lib, pkgs, ... }:
 let
   workPath = "/mnt/hdd0/aria2";
   downloadPath = "${workPath}/downloads";
@@ -328,6 +328,18 @@ let
   };
 in
 {
+  imports = [
+    {
+      # nixpkgs' aria2 module creates this directory through global tmpfiles,
+      # which also runs when a nofail data disk is absent. Move that one rule
+      # into the mount-dependent service below; retain all other tmpfiles rules.
+      options.systemd.tmpfiles.rules = lib.mkOption {
+        apply = rules:
+          lib.filter (rule: !(lib.hasPrefix "d '${downloadPath}' " rule)) rules;
+      };
+    }
+  ];
+
   # aria2 1.37 binds an interface's first IPv6 address. On Linux that is
   # commonly the link-local address, which prevents public IPv6 BT ingress.
   nixpkgs.overlays = [
@@ -399,12 +411,24 @@ in
     };
   };
 
-  systemd.services.aria2.serviceConfig = {
-    ExecStop = "${gracefulStop}/bin/aria2-graceful-stop $MAINPID %d/rpcSecretFile";
-    # aria2 exits with status 7 when unfinished jobs remain in the saved
-    # session, which is expected during a planned stop or restart.
-    SuccessExitStatus = [ "7" ];
-    TimeoutStopSec = "5min";
+  systemd.services.aria2 = {
+    bindsTo = [ "mnt-hdd0.mount" ];
+    unitConfig = {
+      RequiresMountsFor = [ "/mnt/hdd0" ];
+      ConditionPathIsMountPoint = "/mnt/hdd0";
+    };
+    serviceConfig = {
+      # Create directories only after the data disk is mounted. The '+' keeps
+      # the existing rivers:users ownership despite aria2's service user.
+      ExecStartPre = lib.mkBefore [
+        "+${pkgs.coreutils}/bin/install -d -m 0775 -o rivers -g users ${workPath} ${workPath}/config ${downloadPath} ${completePath}"
+      ];
+      ExecStop = "${gracefulStop}/bin/aria2-graceful-stop $MAINPID %d/rpcSecretFile";
+      # aria2 exits with status 7 when unfinished jobs remain in the saved
+      # session, which is expected during a planned stop or restart.
+      SuccessExitStatus = [ "7" ];
+      TimeoutStopSec = "5min";
+    };
   };
 
   systemd.services.aria2-network-ready = {
@@ -536,12 +560,4 @@ in
   users.users.rivers.extraGroups = [ "aria2" ];
   # /mnt is intentionally restricted to root:users; aria2 needs to traverse it.
   users.users.aria2.extraGroups = [ "users" ];
-
-  # 确保目录权限正确
-  systemd.tmpfiles.rules = [
-    "d ${workPath} 0775 rivers users -"
-    "d ${workPath}/config 0775 rivers users -"
-    "d ${downloadPath} 0775 rivers users -"
-    "d ${completePath} 0775 rivers users -"
-  ];
 }

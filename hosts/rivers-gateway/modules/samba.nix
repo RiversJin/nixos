@@ -1,4 +1,4 @@
-{ ... }:
+{ pkgs, ... }:
 
 {
   services.samba = {
@@ -27,6 +27,9 @@
       };
 
       hdd0 = {
+        # Reject this share when the disk is absent; HDD1 stays available.
+        "root preexec" = "${pkgs.util-linux}/bin/mountpoint -q /mnt/hdd0";
+        "root preexec close" = "yes";
         "browseable" = "yes";
         "create mask" = "0644";
         "directory mask" = "0755";

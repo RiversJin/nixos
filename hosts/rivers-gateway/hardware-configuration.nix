@@ -63,7 +63,8 @@
   fileSystems."/mnt/hdd0" =
     { device = "/dev/disk/by-uuid/fe3e0e00-bdea-4636-ae70-291379fc8bb3";
       fsType = "btrfs";
-      options = [ "noatime" "compress=zstd" "space_cache=v2" "autodefrag" ];
+      # Storage failure must not take the gateway into emergency mode.
+      options = [ "noatime" "compress=zstd" "space_cache=v2" "autodefrag" "nofail" "x-systemd.device-timeout=30s" "x-systemd.mount-timeout=60s" ];
     };
 
   fileSystems."/mnt/hdd1" =

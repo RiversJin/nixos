@@ -278,7 +278,6 @@ in
     ../../modules/zellij-web.nix
     ./modules/samba.nix
     ./modules/webdav.nix
-    ./modules/jellyfin.nix
     ./modules/router-host.nix
     ./modules/router-container-host.nix
     ./modules/router-proxy-sync.nix

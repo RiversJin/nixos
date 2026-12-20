@@ -7,6 +7,8 @@
 
   systemd.services.nixos-config-sync = {
     description = "Sync NixOS configuration to backup location";
+    bindsTo = [ "mnt-hdd0.mount" ];
+    unitConfig.ConditionPathIsMountPoint = "/mnt/hdd0";
     unitConfig.RequiresMountsFor = [
       "/mnt/hdd0"
       "/mnt/hdd1"
