@@ -56,6 +56,11 @@ in
       patch = ../patches/amdgpu-vfct-exact-pci-match.patch;
     }
     {
+      # Allow KFD userptr IoMemory mappings (VM_IO) for GPU-direct PCIe BAR0 doorbells.
+      name = "amdkfd-userptr-vm-io-doorbell";
+      patch = ../patches/amdkfd-userptr-vm-io-doorbell.patch;
+    }
+    {
       # Trim alternate GPU and enterprise storage drivers on this AMD desktop.
       # Keep all media/capture, networking/RDMA, USB, audio, AMD KFD, and
       # host/guest virtualization support.

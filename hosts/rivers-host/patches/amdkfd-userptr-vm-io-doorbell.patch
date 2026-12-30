@@ -1,0 +1,103 @@
+Subject: [PATCH] drm/amdkfd: map VM_IO userptr BAR ranges as uncached doorbell BOs
+
+Allow KFD userptr allocations (e.g. hipHostRegisterIoMemory for third-party
+PCIe BAR0 MMIO doorbells in rocm-xio / MFlashKV) to succeed on mainline
+amdgpu when the target VMA is a contiguous VM_IO mapping. Resolve the
+contiguous PFNs via follow_pfnmap_start/end and convert the BO into an
+uncached KFD doorbell SG BO, matching amdgpu-dkms behavior while preserving
+mmap_lock -> p->mutex lock ordering and write-permission checks.
+
+---
+ drivers/gpu/drm/amd/amdkfd/kfd_chardev.c | 66 +++++++++++++++++++++++-
+ 1 file changed, 65 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/amd/amdkfd/kfd_chardev.c b/drivers/gpu/drm/amd/amdkfd/kfd_chardev.c
+--- a/drivers/gpu/drm/amd/amdkfd/kfd_chardev.c
++++ b/drivers/gpu/drm/amd/amdkfd/kfd_chardev.c
+@@ -1138,6 +1138,7 @@ static int kfd_ioctl_alloc_memory_of_gpu(struct file *filep,
+ 	long err;
+ 	uint64_t offset = args->mmap_offset;
+ 	uint32_t flags = args->flags;
++	bool is_io_userptr = false;
+ 
+ 	if (args->size == 0)
+ 		return -EINVAL;
+@@ -1184,6 +1185,69 @@ static int kfd_ioctl_alloc_memory_of_gpu(struct file *filep,
+ 
+ 	mutex_unlock(&p->svms.lock);
+ #endif
++	if (flags & KFD_IOC_ALLOC_MEM_FLAGS_USERPTR) {
++		struct vm_area_struct *vma;
++		unsigned long addr = untagged_addr(args->mmap_offset);
++		unsigned long end;
++
++		if (!check_add_overflow(addr, (unsigned long)args->size, &end)) {
++			mmap_read_lock(current->mm);
++			vma = find_vma(current->mm, addr);
++			if (vma && addr >= vma->vm_start && end <= vma->vm_end &&
++			    (vma->vm_flags & VM_IO)) {
++				unsigned long cur, base_pfn = 0;
++				bool first = true;
++
++				err = 0;
++				if ((addr & (PAGE_SIZE - 1)) ||
++				    (args->size & (PAGE_SIZE - 1))) {
++					err = -EINVAL;
++				} else if ((flags & KFD_IOC_ALLOC_MEM_FLAGS_WRITABLE) &&
++					   !(vma->vm_flags & VM_WRITE)) {
++					err = -EACCES;
++				} else {
++					for (cur = addr; cur < end; cur += PAGE_SIZE) {
++						struct follow_pfnmap_args pfn_args = {
++							.vma = vma,
++							.address = cur,
++						};
++
++						err = follow_pfnmap_start(&pfn_args);
++						if (err)
++							break;
++						if ((flags & KFD_IOC_ALLOC_MEM_FLAGS_WRITABLE) &&
++						    !pfn_args.writable) {
++							follow_pfnmap_end(&pfn_args);
++							err = -EACCES;
++							break;
++						}
++						if (first) {
++							base_pfn = pfn_args.pfn;
++							first = false;
++						} else if (pfn_args.pfn !=
++							   base_pfn + ((cur - addr) >> PAGE_SHIFT)) {
++							follow_pfnmap_end(&pfn_args);
++							err = -EINVAL;
++							break;
++						}
++						follow_pfnmap_end(&pfn_args);
++					}
++				}
++				mmap_read_unlock(current->mm);
++				if (err)
++					return err;
++
++				flags |= KFD_IOC_ALLOC_MEM_FLAGS_DOORBELL |
++					 KFD_IOC_ALLOC_MEM_FLAGS_UNCACHED;
++				flags &= ~KFD_IOC_ALLOC_MEM_FLAGS_USERPTR;
++				offset = (uint64_t)base_pfn << PAGE_SHIFT;
++				is_io_userptr = true;
++			} else {
++				mmap_read_unlock(current->mm);
++			}
++		}
++	}
++
+ 	mutex_lock(&p->mutex);
+ 	pdd = kfd_process_device_data_by_id(p, args->gpu_id);
+ 	if (!pdd) {
+@@ -1207,7 +1271,7 @@ static int kfd_ioctl_alloc_memory_of_gpu(struct file *filep,
+ 		goto err_unlock;
+ 	}
+ 
+-	if (flags & KFD_IOC_ALLOC_MEM_FLAGS_DOORBELL) {
++	if (!is_io_userptr && (flags & KFD_IOC_ALLOC_MEM_FLAGS_DOORBELL)) {
+ 		if (args->size != kfd_doorbell_process_slice(dev->kfd)) {
+ 			err = -EINVAL;
+ 			goto err_unlock;
