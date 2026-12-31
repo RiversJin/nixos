@@ -1,12 +1,13 @@
-# Rivers' NixOS configurations
+# Rivers' NixOS and macOS configurations
 
-One flake for three machines, with Home Manager and agenix-managed credentials.
+One flake for four machines, with Home Manager and agenix-managed credentials.
 
 | Output | Role | Package base |
 | --- | --- | --- |
 | `rivers-host` | AMD desktop, Niri | nixpkgs unstable |
 | `rivers-laptop` | Laptop, Niri | nixpkgs unstable |
 | `rivers-gateway` | Storage, services, router container | NixOS 26.05 + selected unstable packages |
+| `rivers-mac` | Apple Silicon Mac, nix-darwin | nixpkgs unstable |
 
 ## Layout
 
@@ -55,3 +56,17 @@ nix run .#gitleaks -- dir . --redact
 ```
 
 Only public SSH builder host keys are allowlisted. The repository starts with a fresh history; old repositories containing plaintext credentials must remain outside it. Encrypting the new tree does not remove plaintext from old Git repositories, backups or previous Nix store generations, and does not replace rotation of credentials that were exposed.
+
+## macOS
+
+The Apple Silicon host uses the shared Home Manager shell and independent
+mac-prefixed inputs. The selector does not require renaming the Mac.
+Run from the repository root after installing multi-user Nix.
+
+```sh
+nix --extra-experimental-features 'nix-command flakes' build .#darwinConfigurations.rivers-mac.system
+sudo ./result/sw/bin/darwin-rebuild switch --flake .#rivers-mac
+```
+
+For subsequent changes run `sudo darwin-rebuild switch --flake .#rivers-mac`.
+Configure Git identity locally. The Linux proxy and agenix recipients are unchanged.

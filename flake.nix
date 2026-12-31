@@ -1,6 +1,11 @@
 {
-  description = "NixOS configurations for rivers-host, rivers-laptop and rivers-gateway";
+  description = "NixOS and macOS configurations";
   inputs = {
+    mac-nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    mac-darwin.url = "github:nix-darwin/nix-darwin/master";
+    mac-darwin.inputs.nixpkgs.follows = "mac-nixpkgs";
+    mac-home-manager.url = "github:nix-community/home-manager/master";
+    mac-home-manager.inputs.nixpkgs.follows = "mac-nixpkgs";
     host-codex-desktop-linux.url = "github:ilysenko/codex-desktop-linux";
     host-home-manager.url = "github:nix-community/home-manager/master";
     host-home-manager.inputs.nixpkgs.follows = "host-nixpkgs";
@@ -30,6 +35,12 @@
     agenix.inputs.nixpkgs.follows = "host-nixpkgs";
   };
   outputs = inputs: {
+    darwinConfigurations.rivers-mac = inputs.mac-darwin.lib.darwinSystem {
+      modules = [
+        inputs.mac-home-manager.darwinModules.home-manager
+        ./hosts/rivers-mac
+      ];
+    };
     nixosConfigurations = {
       rivers-host = ((import ./hosts/rivers-host) { codex-desktop-linux = inputs.host-codex-desktop-linux; home-manager = inputs.host-home-manager; neovimConfig = inputs.host-neovimConfig; nix-index-database = inputs.host-nix-index-database; nixpkgs = inputs.host-nixpkgs; rime-ice = inputs.host-rime-ice; xremap = inputs.host-xremap; }).nixosConfigurations.rivers-host.extendModules {
         modules = [ inputs.agenix.nixosModules.default ./hosts/rivers-host/secrets.nix ./modules/claude-vps ];
