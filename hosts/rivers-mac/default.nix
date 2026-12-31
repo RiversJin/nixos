@@ -5,6 +5,10 @@
   system.primaryUser = "rivers";
   users.users.rivers.home = "/Users/rivers";
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
+  services.tailscale = {
+    enable = true;
+    overrideLocalDns = false;
+  };
   system.defaults = {
     NSGlobalDomain.AppleShowAllExtensions = true;
     finder.ShowPathbar = true;
