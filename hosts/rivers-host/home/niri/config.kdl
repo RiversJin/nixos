@@ -23,6 +23,9 @@ output "HKC OVERSEAS LIMITED N27U 0000000000001" {
     position x=2560 y=-740
     layout {
         default-column-width { proportion 1.0; }
+        preset-column-widths {
+            proportion 1.0
+        }
     }
 }
 output "Xiaomi Corporation Mi Monitor Unknown" {
@@ -128,6 +131,7 @@ binds {
     Super+L repeat=false hotkey-overlay-title="锁屏" { spawn "swaylock" "-f"; }
     // Super+Space belongs to Fcitx5. Super+C/V belong to xremap.
     Mod+Return { spawn "kitty"; }
+    Mod+Shift+Return repeat=false hotkey-overlay-title="将当前窗口并入左列或拆出" { consume-or-expel-window-left; }
     Mod+Left { focus-column-left; }
     Mod+Right { focus-column-right; }
     Mod+Up { focus-window-up; }
