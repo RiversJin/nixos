@@ -106,7 +106,7 @@ let
   dailyTheme = import ../../../home/niri-daily.nix {
     inherit pkgs lib themeBase wallpaper;
     outputs = [ "DP-1" "DP-3" ];
-    recentLimit = 28;
+    recentLimit = 184; # 92 daily rotations across two outputs
     themeFiles = lib.attrValues themeFiles;
   };
   screenshotAnnotate = pkgs.writeShellApplication {

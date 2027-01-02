@@ -46,45 +46,51 @@ def fetch(url, limit):
     return data
 
 
+def wallhaven_page(page):
+    url = ('https://wallhaven.cc/api/v1/search?q=landscape&purity=100'
+           '&atleast=3840x2160&ratios=16x9&page=' + str(page))
+    result = json.loads(fetch(url, 4 * 1024 * 1024))
+    items = {}
+    for item in result['data']:
+        key = item['id']
+        if (item['purity'] != 'sfw' or not re.fullmatch('[a-z0-9]{6}', key)
+                or not suitable_size(item['dimension_x'], item['dimension_y'])
+                or not re.fullmatch(r'https://w\.wallhaven\.cc/full/' + key[:2]
+                                    + '/wallhaven-' + key + r'\.(?:jpg|jpeg|png|webp)', item['path'])):
+            continue
+        items['wh-' + key] = dict(id='wh-' + key, path=item['path'],
+                                  url='https://wallhaven.cc/w/' + key)
+    return items, int(result['meta']['last_page'])
+
+
 def scenery_candidates():
-    # Public collection pages expose original image URLs; no API key is needed.
     candidates = {}
-    errors = []
-    pages = [
-        ('alpha', 'https://alphacoders.com/landscape-wallpapers'),
-        ('cg', 'https://wallpapercg.com/dolomite-mountains-wallpapers'),
-        ('cg', 'https://wallpapercg.com/tropical-wallpapers'),
-        ('cg', 'https://wallpapercg.com/anime-scenery-wallpapers'),
-    ]
-    for provider, page in pages:
+    try:
+        latest, last = wallhaven_page(1)
+        candidates.update(latest)
+        if last > 1:
+            page = 2 + secrets.randbelow(last - 1)
+            older, _ = wallhaven_page(page)
+            candidates.update(older)
+        if not candidates:
+            raise ValueError('No suitable results')
+    except Exception as error:
+        print('Source warning: Wallhaven: ' + str(error), file=sys.stderr)
+
+    for collection in ('dolomite-mountains', 'tropical', 'anime-scenery'):
+        page = 'https://wallpapercg.com/' + collection + '-wallpapers'
         try:
             document = fetch(page, 4 * 1024 * 1024).decode('utf-8')
-            if provider == 'alpha':
-                urls = re.findall(r'itemprop="contentUrl" content="([^"]+)"', document)
-            else:
-                urls = re.findall(r'href="(/download/[^"<>]+-\d+x\d+-\d+\.(?:jpg|jpeg|png|webp))"', document)
-            for value in urls:
-                url = urllib.parse.urljoin(page, html.unescape(value))
-                if provider == 'alpha':
-                    match = re.fullmatch(r'https://images\d*\.alphacoders\.com/\d+/(\d+)\.(?:jpg|jpeg|png|webp)', url)
-                else:
-                    match = re.search(r'-(\d+)\.(?:jpg|jpeg|png|webp)$', url)
-                    size = re.search(r'-(\d+)x(\d+)-', url)
-                    if not size or not suitable_size(*map(int, size.groups())):
-                        continue
-                if not match:
-                    continue
-                image_id = match[1]
-                key = provider + '-' + image_id
-                candidates[key] = dict(id=key, path=url,
-                    url=('https://wall.alphacoders.com/big.php?i=' + image_id
-                         if provider == 'alpha' else page))
+            for path, width, height, image_id in re.findall(
+                    r'href="(/download/[^"<>]+-(\d+)x(\d+)-(\d+)\.(?:jpg|jpeg|png|webp))"', document):
+                if suitable_size(int(width), int(height)):
+                    key = 'cg-' + image_id
+                    candidates[key] = dict(id=key, path=urllib.parse.urljoin(page, html.unescape(path)),
+                                           url=page)
         except Exception as error:
-            errors.append(page + ': ' + str(error))
-    for error in errors:
-        print('Source warning: ' + error, file=sys.stderr)
+            print('Source warning: ' + page + ': ' + str(error), file=sys.stderr)
     if not candidates:
-        raise RuntimeError('No candidates from wallpaper sites: ' + '; '.join(errors))
+        raise RuntimeError('No candidates from wallpaper sites')
     return list(candidates.values())
 
 
@@ -94,22 +100,21 @@ def suitable_size(width, height):
 
 def choose_image(state, old, items):
     recent = old.get('recent_ids', [])
-    # Prefer unseen images; a small collection must not stop working after RECENT_LIMIT picks.
-    # Keep all currently displayed images excluded, including during subsequent picks.
+    # Keep the entire history excluded even if a provider is temporarily offline.
     active_ids = old.get('active_ids', [v['id'] for v in old.get('outputs', {}).values()])
-    blocked = set(active_ids) | set(recent[:1])
-    items = [x for x in items if re.fullmatch(r'(?:alpha|cg)-[0-9]+', x.get('id', ''))
+    blocked = set(active_ids) | set(recent)
+    items = [x for x in items if re.fullmatch(r'cg-[0-9]+|wh-[a-z0-9]{6}', x.get('id', ''))
              and x['id'] not in blocked]
+    if not items:
+        raise RuntimeError('All available wallpapers are in recent history')
     secrets.SystemRandom().shuffle(items)
-    items.sort(key=lambda x: len(recent) - recent.index(x['id']) if x['id'] in recent else 0)
     cache = state / 'images'
     cache.mkdir(exist_ok=True)
     errors = []
     for item in items[:12]:
         try:
             url = urllib.parse.urlparse(item['path'])
-            if url.scheme != 'https' or not (url.hostname == 'wallpapercg.com' or
-                    re.fullmatch(r'images[0-9]*\.alphacoders\.com', url.hostname or '')):
+            if url.scheme != 'https' or url.hostname not in ('wallpapercg.com', 'w.wallhaven.cc'):
                 raise ValueError('Unexpected image host')
             suffix = Path(url.path).suffix.lower()
             if suffix not in ('.png', '.jpg', '.jpeg', '.webp'):
@@ -221,7 +226,7 @@ def activate(state, base, images, metadata):
     if cache.exists():
         images = sorted((p for p in cache.iterdir() if p.suffix in ('.png', '.jpg', '.jpeg', '.webp')),
                         key=lambda p: p.stat().st_mtime, reverse=True)
-        for old in images[RECENT_LIMIT:]:
+        for old in images[min(28, RECENT_LIMIT):]:
             if old.resolve() not in protected:
                 old.unlink()
     return metadata
